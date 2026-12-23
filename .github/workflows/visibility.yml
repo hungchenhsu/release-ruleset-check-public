@@ -1,0 +1,20 @@
+name: Visibility of a new package
+on: workflow_dispatch
+permissions: { contents: read, packages: write }
+jobs:
+  push:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env: { GH_TOKEN: "${{ github.token }}", P: hungchenhsu/release-rehearsal-visibility }
+    steps:
+      - run: |
+          anonymous() {
+            token="$(curl -s "https://ghcr.io/token?service=ghcr.io&scope=repository:$P:pull" | jq -r '.token // empty')"
+            [ -n "$token" ] || { echo denied; return; }
+            curl -s -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer $token" -H 'Accept: application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' "https://ghcr.io/v2/$P/manifests/test"
+          }
+          echo "before: $(anonymous)"
+          printf 'FROM scratch\nLABEL org.opencontainers.image.source=https://github.com/%s\nCOPY empty /empty\n' "$GITHUB_REPOSITORY" > Dockerfile; echo test > empty
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker build -q -t "ghcr.io/$P:test" . && docker push -q "ghcr.io/$P:test"
+          for i in 0 5 20; do sleep $i; echo "after +${i}s: $(anonymous)"; done
