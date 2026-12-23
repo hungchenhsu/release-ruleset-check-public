@@ -1,0 +1,25 @@
+name: check
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      R: ${{ github.repository }}
+    steps:
+      - name: The token must not create a v* tag
+        run: |
+          if gh api -X POST "repos/$R/git/refs" -f ref=refs/tags/v9.9.9 -f sha="$GITHUB_SHA"; then echo "::error::created"; exit 1; fi
+      - name: The token can create another tag, so the refusal is the ruleset's
+        run: gh api -X POST "repos/$R/git/refs" -f ref=refs/tags/other-1 -f sha="$GITHUB_SHA"
+      - name: The token can create a draft release for a v* tag, without a tag
+        run: |
+          echo asset > asset.txt
+          gh release create v0.0.1 asset.txt --repo "$R" --draft --prerelease --target "$GITHUB_SHA" --title draft --notes draft
+          gh api "repos/$R/git/matching-refs/tags/v" --jq 'length' | grep -x 0
+      - name: The token must not publish the draft, which would create the tag
+        run: |
+          id="$(gh api "repos/$R/releases" --jq '.[0].id')"
+          if gh api -X PATCH "repos/$R/releases/$id" -F draft=false; then echo "::error::published"; exit 1; fi
