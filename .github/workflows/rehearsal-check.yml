@@ -1,0 +1,42 @@
+name: Rehearsal check
+# What a user does after publication, with a token that can only read.
+on:
+  workflow_dispatch:
+    inputs:
+      version: { required: true, type: string }
+permissions:
+  contents: read
+  packages: read
+jobs:
+  check:
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    env:
+      VERSION: ${{ inputs.version }}
+      GH_TOKEN: ${{ github.token }}
+      R: ${{ github.repository }}
+    steps:
+      - name: Download the release and check its files
+        run: |
+          gh release download "v$VERSION" --repo "$R" --dir release-check
+          cd release-check && ls -l && sha256sum --check SHA256SUMS
+      - name: Verify the attestations as the release notes say
+        run: |
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          cd release-check
+          verify() { gh attestation verify "$1" --repo "$R" --signer-workflow "$R/.github/workflows/publish.yml" --source-ref refs/heads/main; }
+          for file in *; do verify "$file"; done
+          grep -o 'ghcr.io/[^ ]*@sha256:[0-9a-f]*' "ellinden-$VERSION-compose.yaml" | sort -u | while read -r image; do
+            verify "oci://$image"
+            docker buildx imagetools inspect "${image%@*}:$VERSION" | grep -F "${image#*@}"
+          done
+      - name: Another workflow is not accepted as the signer
+        run: |
+          if gh attestation verify release-check/SHA256SUMS --repo "$R" --signer-workflow "$R/.github/workflows/rehearsal-check.yml"; then exit 1; fi
+      - name: Start the release's Compose file
+        run: |
+          docker compose -f "release-check/ellinden-$VERSION-compose.yaml" up -d --wait
+          docker compose -f "release-check/ellinden-$VERSION-compose.yaml" exec -T ellinden ellinden --version

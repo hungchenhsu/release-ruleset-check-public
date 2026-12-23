@@ -1,0 +1,64 @@
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0-pre-alpha.1"
+edition = "2024"
+rust-version = "1.99"
+repository = "https://github.com/hungchenhsu/ellinden"
+publish = false
+
+[workspace.dependencies]
+ellinden-protocol = { path = "crates/ellinden-protocol" }
+ellinden-backend = { path = "crates/ellinden-backend" }
+ellinden-backend-conformance = { path = "crates/ellinden-backend-conformance" }
+ellinden-backend-enroute = { path = "crates/ellinden-backend-enroute" }
+ellinden-store = { path = "crates/ellinden-store" }
+ellinden-cli = { path = "crates/ellinden-cli" }
+tempfile = "3.27.0"
+async-trait = "0.1"
+base64 = "0.22"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha1 = "0.10"
+sha2 = "0.10"
+thiserror = "2"
+time = { version = "0.3", features = ["formatting", "parsing", "serde"] }
+ulid = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time", "net", "signal"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite", "postgres", "migrate", "macros"] }
+getrandom = "0.4"
+data-encoding = "2"
+prost = "0.14"
+prost-types = "0.14"
+tonic = { version = "0.14", features = ["transport"] }
+tonic-prost = "0.14"
+tonic-prost-build = "0.14"
+protox = "0.9"
+http = "1"
+ed25519-dalek = { version = "3", features = ["pem", "pkcs8"] }
+sfv = "0.14"
+url = "2"
+gix-validate = "0.13"
+gix-object = { version = "0.66", features = ["sha1"] }
+gix-hash = { version = "0.28", features = ["sha1"] }
+unicode-normalization = "0.1"
+unicase = "2.10"
+chacha20poly1305 = "0.11"
+axum = "0.8"
+schemars = "1"
+clap = { version = "4", features = ["derive"] }
+toml = "0.9"
+reqwest = { version = "0.12", default-features = false, features = ["json"] }
+fluent-bundle = "0.16"
+fluent-syntax = "0.12"
+unic-langid = "0.9"
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = "warn"

@@ -1,0 +1,74 @@
+name: ellinden
+services:
+  initialize:
+    image: ellinden-local:phase1a
+    build:
+      context: .
+      target: ellinden
+    entrypoint: ["python3", "/usr/local/bin/initialize.py"]
+    volumes:
+      - metadata:/var/lib/ellinden
+      - hook-key:/run/ellinden-hook
+    network_mode: none
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+
+  enroute:
+    image: ellinden-enroute-local:0.3.0-ellinden.3
+    build:
+      context: .
+      target: enroute
+    depends_on:
+      initialize:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:8083:8083"
+    networks: [private]
+    volumes:
+      - enroute-data:/var/lib/enroute
+      - hook-key:/run/ellinden-hook:ro
+    tmpfs: [/tmp]
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    healthcheck:
+      test: [CMD, python3, -c, "import socket; socket.create_connection(('127.0.0.1', 8082), 2).close()"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+
+  ellinden:
+    image: ellinden-local:phase1a
+    build:
+      context: .
+      target: ellinden
+    depends_on:
+      enroute:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8080:8080"
+    networks: [private]
+    # The server shuts down on SIGINT; Docker's default SIGTERM would wait for SIGKILL.
+    stop_signal: SIGINT
+    volumes:
+      - metadata:/var/lib/ellinden
+    tmpfs: [/tmp]
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    healthcheck:
+      test: [CMD, python3, -c, "import http.client; c = http.client.HTTPConnection('127.0.0.1', 8080, timeout=2); c.request('GET', '/mcp'); assert c.getresponse().status == 401"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+
+networks:
+  private:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.host_binding_ipv4: "127.0.0.1"
+volumes:
+  metadata:
+  enroute-data:
+  hook-key:
