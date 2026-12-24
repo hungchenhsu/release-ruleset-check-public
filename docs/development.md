@@ -1,11 +1,7 @@
 # Development
 
-The workspace includes API and backend contracts, a SQLite metadata store,
-token delegation and authorization, CI, license checks, and reusable git path
-fixtures. The Enroute adapter, signed-hook translation, and shared operation
-layer are implemented, together with the HTTP/MCP binary and signed Git policy.
-The generation lifecycle and local container composition complete the Phase 1a
-slice. See the [container quickstart](quickstart.md) or [local setup](local-development.md).
+How to build, check and test the workspace. To run Ellinden, see the
+[container quickstart](quickstart.md) or [local setup](local-development.md).
 
 ## Prerequisites
 
@@ -13,12 +9,13 @@ slice. See the [container quickstart](quickstart.md) or [local setup](local-deve
   Clippy. The workspace uses edition 2024 and resolver 3.
 - Python **3.11.4 or later**, using only the standard library for policy checks.
 - Git for the path corpus tests. Git **2.50 or later** is the project baseline
-  because Phase 1a's Enroute integration requires it (ADR-0002).
+  because the Enroute integration requires it (ADR-0002).
 - `cargo-deny` **0.20.2**: `cargo install --locked cargo-deny --version 0.20.2`.
 
 Run commands below from the repository root. Cargo uses the pinned toolchain
 automatically; `rustup show` installs it if necessary. Commit `Cargo.lock` when
-dependencies change. All crates have `publish = false` during scaffolding.
+dependencies change. All crates have `publish = false`
+(ADR-0028).
 
 ## Workspace
 
@@ -31,14 +28,15 @@ dependencies change. All crates have `publish = false` during scaffolding.
 | `ellinden-store` | Apache-2.0 | Tenant-scoped metadata access and all SQL (ADR-0010) |
 | `ellinden-server` | Apache-2.0 | Shared operations, HTTP/MCP, signed Git policy, and host administration |
 | `ellinden-cli` | Apache-2.0 | Thin command-line client over the API ([CLI](cli.md), ADR-0019) |
+| `ellinden-container` | Apache-2.0 | Start-up, health checks and backup streams inside the container images (ADR-0033) |
 
 The protocol crate validates typed IDs and byte-field pairs and owns the
 [error registry](api/errors.md). The server crate generates the
 [OpenAPI description](api/openapi.json) from the MCP request schemas, the [typed success bodies](../crates/ellinden-server/src/responses.rs),
 and that registry; a test fails when the published file is stale. The backend crate defines object-safe storage
 and git policy traits, including the durable seal required by ADR-0013. The
-store crate implements SQLite migrations and tenant-scoped metadata and token
-operations. The server crate implements strict shared requests, repository and
+store crate implements SQLite and Postgres migrations and tenant-scoped metadata
+and token operations. The server crate implements strict shared requests, repository and
 identity operations, changesets, raw-object reads, durable idempotency, branch
 expiry, and recoverable generation compaction. The
 `ellinden` binary mounts those operations through HTTP and MCP and implements
@@ -63,15 +61,12 @@ The [CI workflow](../.github/workflows/ci.yml) runs Rust checks on Linux and mac
 and license checks on Linux. Run `actionlint` after changing workflows if it is
 available. The [security workflow](../.github/workflows/security.yml) checks the
 workspace and the shipped Enroute against RustSec, Enroute's licenses against
-[deny-enroute.toml](../deny-enroute.toml), and the images' Debian packages with
-Grype, which fails for a finding of medium severity or higher that Debian has
-fixed. It runs when an input changes and every week; GitHub stops the weekly run
+[deny-enroute.toml](../deny-enroute.toml). The images hold no other packages
+([ADR-0033](adr/0033-minimal-container-images.md)). It runs when an input changes and every week; GitHub stops the weekly run
 after 60 days without activity in the repository. When it fails without a
 related change, a new advisory is the usual cause: update the crate, or record an
 exception with its reason in the policy and in the
-[technical debt register](TECH_DEBT_REGISTER.md). The image build installs
-Debian's updates, so running the job again after Debian has released a fix is
-enough. Branch protection requires the DCO, Linux and macOS Rust, and license
+[technical debt register](TECH_DEBT_REGISTER.md). Branch protection requires the DCO, Linux and macOS Rust, and license
 policy checks.
 
 ## License policy
@@ -128,7 +123,7 @@ that allocates fresh repository IDs under a prefix no one else uses:
 
 1. lifecycle, including prefix listing and recreating a deleted ID empty;
 2. refs: each expectation and rejection reason, in request order;
-3. commits: modes, nested directories, deletes that empty a directory, CAS, and
+3. commits: `merge_bases` for related and unrelated histories ([ADR-0036](adr/0036-merge-without-a-checkout.md)), modes, nested directories, deletes that empty a directory, CAS, and
    root commits;
 4. raw reads, where every object hashes to its ID;
 5. the path corpus written with `create_commit`, or `unsupported_path` for
@@ -173,7 +168,7 @@ patch workflow runs both tests in CI against the pinned backend.
 
 ## Pinned Enroute patch
 
-[Enroute 0.3.0-ellinden.3](../vendor/enroute/README.md) adds the durable seal
+[Enroute 0.4.2-ellinden.1](../vendor/enroute/README.md) adds the durable seal
 required by ADR-0013 and atomic ref creation receipts required by ADR-0015. Its source is pinned by upstream commit and patch SHA-256,
 with the Apache-2.0 license and upstream attribution retained. The preparation
 script applies only that patch to a fresh checkout and verifies source drift.

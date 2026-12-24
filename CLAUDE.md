@@ -6,7 +6,7 @@ This file is the single source of truth for repository rules and the repository 
 
 - Ellinden is an open-source, agent-first layer for git repositories, written in Rust, over pluggable git storage engines (Enroute first). Its code name was `cambium` ([ADR-0027](docs/adr/0027-product-name.md)); ADRs before 0027 still use it.
 - **The gap it fills:** forges and object-storage git engines each cover part of what agent fleets need ([docs/comparison.md](docs/comparison.md)). Ellinden combines the rest into one lifecycle over storage engines that can be swapped: tenant isolation, human and agent identities, ephemeral branches whose storage is reclaimed, an agent API and MCP server, provenance, and merge policy. Judge every scope decision against this gap. Do not rebuild what a storage backend already does well.
-- **Stage:** Phase 1a is implemented: HTTP/MCP, signed Git authorization, SQLite tenancy, durable idempotency, ephemeral branches, and generation reclamation. A local container quickstart and an MCP agent example exercise the complete slice; first-time source builds take additional time. The order of work is Phase 1b, then Phase 3, then Phase 2 (ADR-0025); after the product rename (ADR-0027), a pre-alpha preview comes before the move procedure (ADR-0028). See `ROADMAP.md`.
+- **Stage:** Phase 1a is implemented, and most of Phase 1b; `ROADMAP.md` lists the open items. A local container quickstart and an MCP agent example exercise the complete slice. The order of work is Phase 1b, then Phase 3, then Phase 2 (ADR-0025); after the product rename (ADR-0027), a pre-alpha preview comes before the move procedure (ADR-0028). See `ROADMAP.md`.
 - The repository is public. Contributions follow `CONTRIBUTING.md` and require a DCO sign-off.
 
 ## 2. Language
@@ -21,14 +21,15 @@ Everything committed to this repository is in English: code, comments, documenta
 - `docs/adr/`: architecture decision records, indexed in `docs/adr/README.md`. An accepted ADR's decision is never rewritten; a new ADR supersedes it, and only the old ADR's Status line changes.
 - `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`: community policies.
 - `docs/TECH_DEBT_REGISTER.md`: known gaps and deferred work, each with what closes it.
-- `.github/`: issue and pull request templates, `CODEOWNERS`, and the DCO workflow.
-- `crates/`: protocol, backend contracts, conformance fixtures, SQLite store, Enroute adapter, and shared operations. Layout and boundaries: `docs/development.md`.
+- `.github/`: issue and pull request templates, `CODEOWNERS`, and the workflows (listed in `.claude/judgment-overlay.md`).
+- `crates/`: protocol, backend contracts, conformance fixtures, SQLite and Postgres store, Enroute adapter, shared operations, CLI, and the helper inside the container images. Layout and boundaries: `docs/development.md`.
 - `compose.yaml`, `Dockerfile`, `deploy/`, and `docs/quickstart.md`: local container deployment; `examples/agent-loop.py` and `scripts/verify_compose.py` verify the agent loop and network/storage boundaries.
 - `docs/releasing.md`, `release/`, `.github/workflows/release-build.yml`, and `.github/workflows/publish.yml`: how a preview is built, approved and published, its release notes, and the list of abandoned versions.
 - `docs/object-storage.md`: keeping Enroute's objects in an S3-compatible bucket, and what was tested.
 - `examples/gitea-handoff/`: local demo that hands agent commits from Ellinden to a Gitea pull request; run end to end by hand, not covered by CI.
 - `docs/gitea-handoff.md`: using Ellinden alongside an existing forge, and the handoff's limits.
 - `scripts/check_licenses.py`, `deny.toml`, `deny-enroute.toml`: the workspace license rule, and the license and advisory policies for the workspace and for the Enroute that releases ship.
+- `scripts/root_certificates.py`: the root certificates in the Enroute image (ADR-0033).
 - `scripts/third_party_notices.py`: license texts and notices of the crates in each release binary.
 - `scripts/package_self_host.py` and `docs/self-host-packaging.md`: the native self-host archives, checked in CI and attached to releases.
 - `LICENSE-APACHE`: the verbatim license text. Never edit it. Everything in the repository is Apache-2.0, except third-party files that carry their own notice (ADR-0024).

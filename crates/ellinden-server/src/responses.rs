@@ -1,4 +1,7 @@
 //! Successful operation bodies shared by the service and the OpenAPI generator.
+mod merge;
+pub(crate) use merge::*;
+
 use ellinden_protocol::{
     Actor, BranchId, CompactionId, IdentityId, IdentityKind, ObjectId, RepositoryId, Scope,
     TokenId, Warning,
@@ -109,7 +112,16 @@ pub(crate) struct DisabledIdentity {
 }
 
 #[derive(Serialize, JsonSchema)]
+pub(crate) struct RestoredBranch {
+    pub name: String,
+    pub commit_id: ObjectId,
+}
+
+#[derive(Serialize, JsonSchema)]
 pub(crate) struct BranchBody {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub backup_of: Option<String>,
     pub branch_id: BranchId,
     pub repository_id: RepositoryId,
     pub name: String,
@@ -142,9 +154,27 @@ pub(crate) struct ChangesetBody {
     pub parent_commit_id: Option<ObjectId>,
     pub provenance_recorded: bool,
     pub path_collision_check_complete: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Vec<ChangedFile>", length(max = 100))]
+    pub files: Option<Vec<ChangedFile>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "bool")]
+    pub files_truncated: Option<bool>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[schemars(schema_with = "warning_items")]
     pub warnings: Vec<Warning>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub(crate) struct ChangedFile {
+    #[serde(flatten)]
+    pub path: Path,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "u64")]
+    pub size: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "u64")]
+    pub previous_size: Option<usize>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -180,6 +210,38 @@ pub(crate) struct FileBody {
     pub revision: ObjectId,
     #[serde(flatten)]
     pub contents: Contents,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub(crate) struct CommitSignature {
+    pub name: String,
+    pub email: String,
+    pub time: String,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub(crate) struct CommitEntry {
+    pub commit_id: ObjectId,
+    pub parent_commit_ids: Vec<ObjectId>,
+    pub tree_id: ObjectId,
+    pub author: CommitSignature,
+    pub committer: CommitSignature,
+    pub message: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub message_truncated: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Actor")]
+    pub recorded_by: Option<Actor>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub(crate) struct CommitsBody {
+    pub commits: Vec<CommitEntry>,
+    pub revision: ObjectId,
+    pub truncated: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub next_page_token: Option<String>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -245,6 +307,7 @@ pub(crate) struct CompactionBody {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "String")]
     pub completed_at: Option<String>,
+    #[schemars(with = "u64")]
     pub conflict_count: usize,
     pub conflicts: Vec<Conflict>,
     pub conflicts_truncated: bool,
@@ -253,6 +316,7 @@ pub(crate) struct CompactionBody {
     pub next_page_token: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "String")]
+    /// The error code of the last failed attempt, while the compaction is still running.
     pub last_error: Option<String>,
 }
 
@@ -275,7 +339,29 @@ fn schema<T: JsonSchema>() -> Value {
     let generator = SchemaSettings::draft2020_12()
         .for_serialize()
         .into_generator();
-    json!(generator.into_root_schema_for::<T>())
+    let mut schema = json!(generator.into_root_schema_for::<T>());
+    mark_times(&mut schema);
+    schema
+}
+
+/// Every time in a response is a string in RFC 3339 format, in a field named like this.
+pub(crate) fn is_time(field: &str) -> bool {
+    field == "time" || field.ends_with("_at")
+}
+
+fn mark_times(schema: &mut Value) {
+    match schema {
+        Value::Object(object) => {
+            if let Some(Value::Object(fields)) = object.get_mut("properties") {
+                for (_, field) in fields.iter_mut().filter(|(name, _)| is_time(name)) {
+                    field["format"] = json!("date-time");
+                }
+            }
+            object.values_mut().for_each(mark_times);
+        }
+        Value::Array(items) => items.iter_mut().for_each(mark_times),
+        _ => {}
+    }
 }
 
 pub(crate) fn schema_for_operation(name: &str) -> Value {
@@ -290,10 +376,13 @@ pub(crate) fn schema_for_operation(name: &str) -> Value {
         "create_ephemeral_branch" | "get_branch" | "extend_branch" | "promote_branch" => {
             schema::<BranchBody>()
         }
+        "restore_branch" => schema::<RestoredBranch>(),
         "list_branches" => schema::<BranchList>(),
+        "merge_branch" => schema::<MergeBody>(),
         "write_changeset" => schema::<ChangesetBody>(),
         "get_commit_provenance" => schema::<ProvenanceBody>(),
         "read_file" => schema::<FileBody>(),
+        "list_commits" => schema::<CommitsBody>(),
         "list_tree" => schema::<TreeBody>(),
         "diff" => schema::<DiffBody>(),
         "get_reclamation" => schema::<ReclamationBody>(),

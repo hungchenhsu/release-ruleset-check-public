@@ -1,5 +1,8 @@
 //! HTTP and MCP decode the same strict request shapes.
 
+mod merge;
+pub use merge::{MergeBranch, Resolution, Side};
+
 use ellinden_backend::FileMode;
 use ellinden_protocol::{
     BranchId, CompactionId, IdentityId, IdentityKind, ObjectId, RepositoryId, Scope, TokenId,
@@ -36,9 +39,12 @@ pub enum Operation {
     ListBranches(ListBranches),
     ExtendBranch(ExtendBranch),
     PromoteBranch(Branch),
+    RestoreBranch(Branch),
     WriteChangeset(Box<WriteChangeset>),
+    MergeBranch(Box<MergeBranch>),
     ReadFile(ReadFile),
     GetCommitProvenance(CommitProvenance),
+    ListCommits(ListCommits),
     ListTree(ListTree),
     Diff(Diff),
     CreateIdentity(CreateIdentity),
@@ -46,6 +52,35 @@ pub enum Operation {
     MintToken(MintToken),
     RevokeToken(Token),
     DisableIdentity(Identity),
+}
+
+/// The scope an operation needs. A name that is not listed needs the widest
+/// one, so forgetting an operation here refuses it instead of opening it.
+pub fn required_scope(name: &str) -> Scope {
+    match name {
+        "get_repository"
+        | "list_repositories"
+        | "get_reclamation"
+        | "get_branch"
+        | "list_branches"
+        | "read_file"
+        | "get_commit_provenance"
+        | "list_commits"
+        | "list_tree"
+        | "diff"
+        // Any token may mint a narrower one for its own identity.
+        | "mint_token" => Scope::RepoRead,
+        "write_changeset"
+        | "merge_branch"
+        | "create_ephemeral_branch"
+        | "extend_branch"
+        | "promote_branch"
+        | "restore_branch" => {
+            Scope::RepoWrite
+        }
+        "create_repository" | "delete_repository" | "request_compaction" => Scope::RepoAdmin,
+        _ => Scope::TenantAdmin,
+    }
 }
 
 impl Operation {
@@ -56,31 +91,50 @@ impl Operation {
             }
             Self::GetReclamation(v) => Some(&v.repository_id),
             Self::CreateEphemeralBranch(v) => Some(&v.repository_id),
-            Self::GetBranch(v) | Self::PromoteBranch(v) => Some(&v.repository_id),
+            Self::GetBranch(v) | Self::PromoteBranch(v) | Self::RestoreBranch(v) => {
+                Some(&v.repository_id)
+            }
             Self::ListBranches(v) => Some(&v.repository_id),
             Self::ExtendBranch(v) => Some(&v.repository_id),
             Self::WriteChangeset(v) => Some(&v.repository_id),
+            Self::MergeBranch(v) => Some(&v.repository_id),
             Self::ReadFile(v) => Some(&v.repository_id),
             Self::GetCommitProvenance(v) => Some(&v.repository_id),
+            Self::ListCommits(v) => Some(&v.repository_id),
             Self::ListTree(v) => Some(&v.repository_id),
             Self::Diff(v) => Some(&v.repository_id),
             _ => None,
         }
     }
     pub fn scope(&self) -> Scope {
+        required_scope(self.name())
+    }
+    fn name(&self) -> &'static str {
         match self {
-            Self::CreateRepository(_) | Self::DeleteRepository(_) | Self::RequestCompaction(_) => {
-                Scope::RepoAdmin
-            }
-            Self::WriteChangeset(_)
-            | Self::CreateEphemeralBranch(_)
-            | Self::ExtendBranch(_)
-            | Self::PromoteBranch(_) => Scope::RepoWrite,
-            Self::CreateIdentity(_)
-            | Self::GetIdentity(_)
-            | Self::RevokeToken(_)
-            | Self::DisableIdentity(_) => Scope::TenantAdmin,
-            _ => Scope::RepoRead,
+            Self::CreateRepository(_) => "create_repository",
+            Self::GetRepository(_) => "get_repository",
+            Self::ListRepositories(_) => "list_repositories",
+            Self::DeleteRepository(_) => "delete_repository",
+            Self::RequestCompaction(_) => "request_compaction",
+            Self::GetReclamation(_) => "get_reclamation",
+            Self::CreateEphemeralBranch(_) => "create_ephemeral_branch",
+            Self::GetBranch(_) => "get_branch",
+            Self::ListBranches(_) => "list_branches",
+            Self::ExtendBranch(_) => "extend_branch",
+            Self::PromoteBranch(_) => "promote_branch",
+            Self::RestoreBranch(_) => "restore_branch",
+            Self::WriteChangeset(_) => "write_changeset",
+            Self::MergeBranch(_) => "merge_branch",
+            Self::ReadFile(_) => "read_file",
+            Self::GetCommitProvenance(_) => "get_commit_provenance",
+            Self::ListCommits(_) => "list_commits",
+            Self::ListTree(_) => "list_tree",
+            Self::Diff(_) => "diff",
+            Self::CreateIdentity(_) => "create_identity",
+            Self::GetIdentity(_) => "get_identity",
+            Self::MintToken(_) => "mint_token",
+            Self::RevokeToken(_) => "revoke_token",
+            Self::DisableIdentity(_) => "disable_identity",
         }
     }
     pub fn mutating(&self) -> bool {
@@ -90,6 +144,7 @@ impl Operation {
                 | Self::ListRepositories(_)
                 | Self::ReadFile(_)
                 | Self::GetCommitProvenance(_)
+                | Self::ListCommits(_)
                 | Self::ListTree(_)
                 | Self::Diff(_)
                 | Self::GetIdentity(_)
@@ -170,6 +225,7 @@ pub struct CommitProvenance {
 pub struct GitIdentity {
     pub name: String,
     pub email: String,
+    #[schemars(extend("format" = "date-time"))]
     pub time: String,
 }
 
@@ -187,6 +243,50 @@ pub enum FileChange {
         path: Option<String>,
         path_b64: Option<String>,
     },
+    #[schemars(transform = edit_path)]
+    Edit {
+        #[schemars(with = "String")]
+        path: Option<String>,
+        #[schemars(with = "String")]
+        path_b64: Option<String>,
+        #[schemars(length(min = 1))]
+        edits: Vec<Edit>,
+    },
+}
+
+fn edit_path(schema: &mut schemars::Schema) {
+    schema.insert("required".into(), serde_json::json!(["action", "edits"]));
+    schema.insert(
+        "oneOf".into(),
+        serde_json::json!([{"required":["path"]},{"required":["path_b64"]}]),
+    );
+}
+
+fn edit_text(schema: &mut schemars::Schema) {
+    schema.remove("required");
+    schema.insert(
+        "allOf".into(),
+        serde_json::json!([
+            {"oneOf":[{"required":["old"]},{"required":["old_b64"]}]},
+            {"oneOf":[{"required":["new"]},{"required":["new_b64"]}]}
+        ]),
+    );
+}
+
+#[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(transform = edit_text)]
+pub struct Edit {
+    #[schemars(with = "String", length(min = 1))]
+    pub old: Option<String>,
+    #[schemars(with = "String", length(min = 1))]
+    pub old_b64: Option<String>,
+    #[schemars(with = "String")]
+    pub new: Option<String>,
+    #[schemars(with = "String")]
+    pub new_b64: Option<String>,
+    #[serde(default)]
+    pub replace_all: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
@@ -199,6 +299,27 @@ pub struct ReadFile {
     pub path_b64: Option<String>,
     #[serde(default)]
     pub always_base64: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(transform = |schema: &mut schemars::Schema| {
+    schema.insert("not".into(), serde_json::json!({"required": ["path", "path_b64"]}));
+})]
+pub struct ListCommits {
+    pub repository_id: RepositoryId,
+    #[serde(default = "head")]
+    pub revision: String,
+    pub path: Option<String>,
+    pub path_b64: Option<String>,
+    #[serde(default = "commit_limit")]
+    #[schemars(range(min = 1, max = 100))]
+    pub limit: u32,
+    pub page_token: Option<String>,
+}
+
+fn commit_limit() -> u32 {
+    30
 }
 
 #[derive(Clone, Debug, Deserialize, schemars::JsonSchema)]
@@ -285,6 +406,8 @@ pub struct ExtendBranch {
 #[serde(deny_unknown_fields)]
 pub struct ListBranches {
     pub repository_id: RepositoryId,
+    /// Only live backups of this branch.
+    pub backup_of: Option<String>,
     #[serde(default = "limit")]
     pub limit: u32,
     pub page_token: Option<String>,

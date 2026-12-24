@@ -2,7 +2,7 @@
 
 Ellinden is built in phases ([ADR-0001](docs/adr/0001-scope-and-phases.md)). Each phase ships something usable on its own and has exit criteria. Items are checked off in the pull request that completes them.
 
-The phases are listed in the order of work set by [ADR-0025](docs/adr/0025-order-of-work.md): Phase 1b, then Phase 3, then Phase 2. Phase numbers are kept because the ADRs refer to them. After the product rename ([ADR-0027](docs/adr/0027-product-name.md)), a pre-alpha preview is published before the move procedure is built, and a later ADR may reorder the remaining work after early feedback ([ADR-0028](docs/adr/0028-preview-before-moves.md)).
+The phases are listed in the order of work set by [ADR-0025](docs/adr/0025-order-of-work.md): Phase 1b, then Phase 3, then Phase 2. Phase numbers are kept because the ADRs refer to them. After the product rename ([ADR-0027](docs/adr/0027-product-name.md)), a pre-alpha preview is published before the move procedure is built, and a later ADR may reorder the remaining work after early feedback ([ADR-0028](docs/adr/0028-preview-before-moves.md)). Before that preview, the first use is made easier ([ADR-0035](docs/adr/0035-first-use-before-preview.md)).
 
 ## Phase 0: Foundations
 
@@ -82,7 +82,7 @@ The smallest Ellinden that shows the agent layer working over Enroute.
 ## Phase 1b: Production basics
 
 - [x] Postgres metadata store ([ADR-0020](docs/adr/0020-postgres-store.md)), selectable in `ellinden init` ([local setup](docs/local-development.md#postgres-metadata)), with the Enroute server integration suites run against it in CI ([workflow](.github/workflows/enroute.yml))
-- [x] Object storage configuration guide for Enroute (S3-compatible) ([guide](docs/object-storage.md), checked by hand against one S3-compatible service)
+- [x] Object storage configuration guide for Enroute (S3-compatible) ([guide](docs/object-storage.md), checked by hand against one S3-compatible service, with Enroute 0.3.0)
 - [x] Full error code registry, published as part of the API contract ([registry](docs/api/errors.md), [OpenAPI description](docs/api/openapi.json))
 - [x] Provenance fields on changes (agent, model, session ID) ([ADR-0018](docs/adr/0018-commit-provenance.md))
 - [x] CLI as a thin client over the API, with HTTPS, `--json` output and message catalogs for human output (`en` and `zh-TW`) ([CLI](docs/cli.md), [ADR-0019](docs/adr/0019-cli.md), [ADR-0021](docs/adr/0021-cli-tls.md), [loopback TLS test](crates/ellinden-cli/tests/tls.rs))
@@ -97,6 +97,17 @@ Optional, not part of the exit criteria:
 - [ ] Published benchmarks against Enroute alone, walgit, and a stock git server (ephemeral branch creation, write latency, clone time)
 
 **Exit criteria:** a single-tenant deployment can be installed from published release binaries or container images, operated and backed up by following the docs alone, and moved to another backend instance by the tested procedure, and tenant isolation and conformance tests pass in CI.
+
+## Before the preview: first use
+
+What people report about agents and git, answered before the preview ([ADR-0035](docs/adr/0035-first-use-before-preview.md)).
+
+- [x] Connect an agent with one command, and list only the tools its token may call ([quickstart](docs/quickstart.md#connect-your-agent), [check](scripts/verify_connect.py))
+- [x] Import an existing repository with documented steps, checked in CI ([steps](docs/quickstart.md#bring-an-existing-repository))
+- [x] Edit part of a file without resending it ([operation](docs/api/operations.md#write-and-read))
+- [x] Merge a branch without a checkout, with conflicts reported as data ([operation](docs/api/operations.md#merge-a-branch))
+- [x] Keep agents from rewriting or deleting the default branch by accident, and make a moved branch recoverable ([how](docs/branch-lifecycle.md#recover-a-rewritten-or-deleted-branch))
+- [x] Read the commit log without a clone ([operation](docs/api/operations.md#commit-history))
 
 ## Phase 3: Review and merge policy
 

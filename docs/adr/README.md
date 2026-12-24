@@ -37,5 +37,11 @@ When a file moves, links to it in accepted ADRs may be updated so that they reso
 | [0029](0029-defer-trademark-searches.md) | Defer the US and EU trademark searches until after the preview | Accepted; amends 0025 and 0027 |
 | [0030](0030-preview-release-packaging.md) | How the preview is packaged and published | Accepted |
 | [0031](0031-third-party-licenses-in-releases.md) | Third-party licenses in release artifacts | Accepted; amends 0030 |
+| [0032](0032-image-packages-are-public-from-the-first-push.md) | Image packages are public from the first push | Accepted; amends 0030 and 0031 |
+| [0033](0033-minimal-container-images.md) | Container images without a distribution | Accepted; amends 0030, 0031 and 0032 |
+| [0034](0034-enroute-0-4-2.md) | Move to Enroute 0.4.2 | Accepted; amends 0006, 0007, 0009, 0013, and 0015 |
+| [0035](0035-first-use-before-preview.md) | Make the first use easy before the preview | Accepted; amends 0011 and 0028 |
+| [0036](0036-merge-without-a-checkout.md) | Merge a branch without a checkout | Accepted; extends 0007 |
+| [0037](0037-recoverable-branches.md) | Keep rewritten and deleted branches recoverable | Accepted; adds policy to 0008 and uses 0009 |
 
 New ADRs use the next number and the sections Status, Date, Context, Decision, and Consequences.

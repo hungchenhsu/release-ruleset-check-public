@@ -67,6 +67,8 @@ impl App {
                     let creation = BranchCreation {
                         id: BranchId::new(),
                         repository_id: input.repository_id.clone(),
+                        backup_of: None,
+                        backup_owner_id: None,
                         name: validate_branch(&input.name)?,
                         start_commit: input.start_commit.clone(),
                         expires_at_ms: self.branch_deadline(input.ttl_seconds)?,
@@ -79,6 +81,13 @@ impl App {
                     .await?;
                 if repository.fenced {
                     return Err(ApiError::new(ErrorCode::RepositoryBusy));
+                }
+                // Git does not delete the branch HEAD names, so it could not expire.
+                if creation.name == repository.default_branch {
+                    return Err(ApiError::invalid(
+                        "name",
+                        "The default branch cannot be ephemeral",
+                    ));
                 }
                 let id = backend_id(&repository)?;
                 let object = self
@@ -105,6 +114,10 @@ impl App {
                     .map_err(store_error)?;
                 self.branch_json(&record)
             }
+            Operation::RestoreBranch(input) => {
+                self.restore_branch(principal, input, reservation.ok_or_else(internal)?)
+                    .await
+            }
             Operation::GetBranch(input) => self.branch_json(
                 &self
                     .store
@@ -114,7 +127,15 @@ impl App {
             ),
             Operation::ListBranches(input) => {
                 check_limit(input.limit)?;
-                let binding = json!([principal.tenant_id, input.repository_id]);
+                let original = input
+                    .backup_of
+                    .as_deref()
+                    .map(validate_branch)
+                    .transpose()?;
+                let mut binding = json!([principal.tenant_id, input.repository_id]);
+                if let Some(name) = &original {
+                    binding = json!([principal.tenant_id, input.repository_id, name]);
+                }
                 let after = if let Some(token) = &input.page_token {
                     let (saved, id): (Value, BranchId) = decode_cursor(token)?;
                     if saved != binding {
@@ -127,16 +148,32 @@ impl App {
                 } else {
                     None
                 };
-                let mut records = self
-                    .store
-                    .list_branches(
-                        &principal.tenant_id,
-                        &input.repository_id,
-                        after.as_ref(),
-                        input.limit + 1,
-                    )
-                    .await
-                    .map_err(store_error)?;
+                let mut records = if let Some(name) = original {
+                    let repo = self
+                        .readable_repository(principal, &input.repository_id)
+                        .await?;
+                    let refs = self.backup_refs(&repo).await?;
+                    let mut backups = self
+                        .store
+                        .live_backups(&repo.tenant_id, &repo.id, &name, None, self.clock.now_ms())
+                        .await
+                        .map_err(store_error)?;
+                    backups.retain(|b| {
+                        after.as_ref().is_none_or(|id| b.id > *id)
+                            && refs.get(&b.name) == Some(&b.start_commit)
+                    });
+                    backups
+                } else {
+                    self.store
+                        .list_branches(
+                            &principal.tenant_id,
+                            &input.repository_id,
+                            after.as_ref(),
+                            input.limit + 1,
+                        )
+                        .await
+                        .map_err(store_error)?
+                };
                 let truncated = records.len() > input.limit as usize;
                 records.truncate(input.limit as usize);
                 let branches = records
@@ -209,6 +246,7 @@ impl App {
             &record.state
         };
         Ok(body::BranchBody {
+            backup_of: record.backup_of.clone(),
             branch_id: record.id.clone(),
             repository_id: record.repository_id.clone(),
             name: record.name.clone(),
@@ -222,7 +260,7 @@ impl App {
         })
     }
 
-    async fn resolve_creation(&self, record: &BranchRecord) -> Result<bool, ApiError> {
+    pub(crate) async fn resolve_creation(&self, record: &BranchRecord) -> Result<bool, ApiError> {
         let id = record
             .creation_backend_id
             .clone()
@@ -394,6 +432,12 @@ impl App {
             .await
             .map_err(backend_error)?;
         if results.len() != 1 || results[0].rejection.is_some() {
+            // An unconditional delete has no expected refusal, so a retry may not help.
+            eprintln!(
+                "ellinden: the backend refused to delete an expired branch in {} ({:?})",
+                repository.id,
+                results.first().and_then(|result| result.rejection),
+            );
             return Err(ApiError::new(ErrorCode::RepositoryBusy));
         }
         Ok(())

@@ -11,7 +11,7 @@ use ellinden_store::{RepositoryRecord, compaction::CompactionRecord};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::service::{
     App, Reservation, backend_error, backend_id, check_limit, decode_cursor, encode_cursor,
@@ -666,14 +666,24 @@ impl App {
             .ok_or_else(internal)?;
         for (name, id) in owners {
             let id: BranchId = serde_json::from_value(id.clone()).map_err(|_| internal())?;
-            let branch = self
-                .store
-                .get_branch(&record.tenant_id, &record.repository_id, &id)
-                .await
-                .map_err(store_error)?;
-            if matches!(branch.state.as_str(), "expiring" | "expired")
-                || (branch.state == "active" && branch.expires_at_ms <= self.clock.now_ms())
-            {
+            let read = || {
+                self.store
+                    .get_branch(&record.tenant_id, &record.repository_id, &id)
+            };
+            let mut branch = read().await.map_err(store_error)?;
+            let decision_ms = self.clock.now_ms();
+            if branch.state == "active" && branch.expires_at_ms <= decision_ms {
+                // Record the expiry before acting on it. If this clock reading was
+                // ahead, the branch can no longer be extended after its late pushes
+                // were skipped. The caller holds no repository lock; the store's
+                // conditional update decides against a concurrent extension.
+                self.store
+                    .begin_branch_expiry(&record.tenant_id, &id, decision_ms)
+                    .await
+                    .map_err(store_error)?;
+                branch = read().await.map_err(store_error)?;
+            }
+            if matches!(branch.state.as_str(), "expiring" | "expired") {
                 skipped.insert(name.clone());
             }
         }
@@ -744,21 +754,33 @@ impl App {
         Ok(())
     }
 
-    async fn ref_value(
+    pub(crate) async fn ref_value(
         &self,
         repository: &BackendRepositoryId,
         name: &str,
     ) -> Result<Option<ObjectId>, ApiError> {
         Ok(self
+            .ref_values(repository, &[name.into()])
+            .await?
+            .remove(name))
+    }
+
+    /// Names select by prefix, so the answer can hold more refs than were asked for.
+    pub(crate) async fn ref_values(
+        &self,
+        repository: &BackendRepositoryId,
+        names: &[String],
+    ) -> Result<HashMap<String, ObjectId>, ApiError> {
+        Ok(self
             .backend_for(repository)
             .await?
-            .list_refs(repository, &[name.into()])
+            .list_refs(repository, names)
             .await
             .map_err(backend_error)?
             .refs
             .into_iter()
-            .find(|r| r.name == name)
-            .map(|r| r.object_id))
+            .map(|r| (r.name, r.object_id))
+            .collect())
     }
 
     async fn value_retained(

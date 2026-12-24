@@ -1,6 +1,5 @@
 > **Rehearsal only. This is not a release of anything.** It tests a publish workflow and will be deleted.
 
-
 **This is a pre-alpha preview.** It is here so that you can try Ellinden and tell us what you need first. Do not keep data in it that you cannot recreate.
 
 - **No upgrade path.** A deployment made from this preview has no supported path to a later Enroute storage format, and may have to be recreated. Keep another clone of every repository you care about.
@@ -20,6 +19,8 @@ Built from commit {{REVISION}}. The [technical debt register](https://github.com
 - The server does not run natively on Windows; use the Compose file there. **The Windows path is untested:** this release's Compose file has not been started on Docker Desktop for Windows, and the client has not been used against it.
 - The macOS archive has not been tested on the oldest macOS version that it targets. The macOS and Windows programs are not signed, so the system may warn you before it runs them.
 - No crate is published for this preview.
+- To run the server without Docker for longer than a trial, use a supervisor, such as systemd with `Restart=on-failure`: Enroute exits when its consensus engine fails, and recovers by starting again.
+- `git push` cannot delete a repository's default branch.
 
 ## Container images
 
@@ -51,7 +52,7 @@ An attestation shows which workflow run built a file. The builds are not reprodu
 
 ## Licenses
 
-Ellinden is licensed under Apache-2.0. Each archive has the notices of its third-party software in `ABOUT.txt` and `licenses/`, and each image has them in `/usr/share/licenses` and `/usr/share/doc`. The source of the Debian packages in the images is in `ellinden-{{VERSION}}-debian-sources.tar`.
+Ellinden is licensed under Apache-2.0. Each archive has the notices of its third-party software in `ABOUT.txt` and `licenses/`, and each image has them in `/usr/share/licenses`. The images contain only the programs and their data files, without a Linux distribution or a shell.
 
 ## Versions
 

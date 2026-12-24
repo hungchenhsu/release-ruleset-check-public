@@ -81,7 +81,11 @@ impl Backend for FaultBackend {
         id: &BackendRepositoryId,
         updates: &[RefUpdate],
     ) -> Result<Vec<RefOutcome>, BackendError> {
-        self.backend.update_refs(id, updates).await
+        let result = self.backend.update_refs(id, updates).await?;
+        if self.lose_next_response.swap(false, Ordering::SeqCst) {
+            return Err(BackendError::Unavailable);
+        }
+        Ok(result)
     }
     async fn read_object(
         &self,
@@ -98,6 +102,15 @@ impl Backend for FaultBackend {
     ) -> Result<bool, BackendError> {
         self.backend.is_ancestor(id, a, b).await
     }
+    async fn merge_bases(
+        &self,
+        id: &BackendRepositoryId,
+        a: &ObjectId,
+        b: &ObjectId,
+    ) -> Result<MergeBases, BackendError> {
+        self.backend.merge_bases(id, a, b).await
+    }
+
     async fn create_commit(
         &self,
         id: &BackendRepositoryId,
@@ -226,6 +239,7 @@ async fn shared_operations_preserve_authorization_bytes_and_idempotent_effects()
         ("get_repository", json!({"repository_id": repo})),
         ("delete_repository", json!({"repository_id": repo})),
         ("read_file", json!({"repository_id": repo, "path": "a"})),
+        ("list_commits", json!({"repository_id": repo})),
         ("list_tree", json!({"repository_id": repo})),
         (
             "diff",
@@ -255,6 +269,12 @@ async fn shared_operations_preserve_authorization_bytes_and_idempotent_effects()
         success(call(&app, other, "list_repositories", json!({})).await)["repositories"],
         json!([])
     );
+    for operation in ["list_tree", "list_commits"] {
+        error(
+            call(&app, token, operation, json!({"repository_id":repo})).await,
+            "not_found",
+        );
+    }
     let write = json!({"repository_id": repo, "message": "Unicode and bytes\n", "idempotency_key": "first", "changes": [
         {"action": "put", "path": "文/é", "contents_b64": "AP8="},
         {"action": "put", "path": "文/e\u{301}", "contents": "separate"},
@@ -464,7 +484,7 @@ async fn shared_operations_preserve_authorization_bytes_and_idempotent_effects()
     );
 
     backend.lose_next_response.store(true, Ordering::SeqCst);
-    let lost = json!({"repository_id": repo, "message": "lost response", "idempotency_key": "lost", "changes": [{"action": "put", "path": "lost", "contents": "once"}]});
+    let lost = json!({"repository_id": repo, "message": "lost response", "idempotency_key": "lost", "changes": [{"action": "put", "path": "lost", "contents": "once"}, {"action":"edit","path":"case","edits":[{"old":"lower","new":"lower!"}]}]});
     error(
         call(&app, token, "write_changeset", lost.clone()).await,
         "backend_unavailable",
@@ -480,6 +500,18 @@ async fn shared_operations_preserve_authorization_bytes_and_idempotent_effects()
         conflict.body["error"]["details"]["actual"],
         after["revision"]
     );
+
+    let edited = success(
+        call(
+            &app,
+            token,
+            "read_file",
+            json!({"repository_id":repo,"path":"case"}),
+        )
+        .await,
+    );
+    assert_eq!(edited["contents"], "lower!");
+    assert_eq!(edited["mode"], "100755");
 
     backend.block_next.store(true, Ordering::SeqCst);
     let blocked = json!({"repository_id": repo, "message": "disconnect", "idempotency_key": "disconnect", "changes": [{"action": "put", "path": "finished", "contents": "yes"}]});
@@ -687,6 +719,12 @@ async fn a_large_tree_warning_limit_preserves_the_applied_commit_and_replay() {
     let input = json!({"repository_id": repo["repository_id"], "message": "Large tree", "idempotency_key": "large", "changes": changes});
     let response = success(call(&app, &secret, "write_changeset", input.clone()).await);
     assert_eq!(response["path_collision_check_complete"], false);
+    assert_eq!(response["files_truncated"], true);
+    assert_eq!(response["files"].as_array().unwrap().len(), 100);
+    assert_eq!(
+        response["files"][99],
+        json!({"path":"file-000099","size":1})
+    );
     assert!(response["commit_id"].is_string());
     let replay = call(&app, &secret, "write_changeset", input).await;
     assert!(replay.replayed);
@@ -706,3 +744,6 @@ async fn a_large_tree_warning_limit_preserves_the_applied_commit_and_replay() {
 
 #[path = "service/wire_fixtures.rs"]
 mod wire_fixtures;
+
+#[path = "service/merge_enroute.rs"]
+mod merge_enroute;

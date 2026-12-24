@@ -1,6 +1,6 @@
 # Ellinden
 
-> **Pre-alpha。** Phase 1a 已包含 HTTP／MCP、signed Git 授權、持久化 idempotency，以及會回收無法到達資料的短命分支。可使用[本機 container quickstart](docs/quickstart.md) 試用；第一次從原始碼建置需要額外時間。正式部署所需工作仍列在 Phase 1b。
+> **Pre-alpha。** agent 層已經可以完整運作：HTTP／MCP、signed Git 授權、可安全重試的寫入、來源資訊，以及會回收無法到達資料的短命分支，metadata 可存在 SQLite 或 Postgres。可使用[本機 container quickstart](docs/quickstart.md) 試用；第一次從原始碼建置需要額外時間。請不要存放無法重建的資料：部署還不能搬到新的儲存格式（[路線圖](ROADMAP.md)，英文）。
 
 [English](README.md)
 
@@ -8,15 +8,28 @@ Ellinden 是開源、以 agent 為主要使用者的 git repo 管理層。agent 
 
 ## 在本機試用
 
-需要 Docker Engine 28+、Compose v2、Python 3.11+ 與 Git 2.50+：
+需要 Docker Engine 28+ 與 Compose v2。先 clone 這個 repo，再執行：
 
 ```sh
 docker compose up --build -d --wait
+docker compose exec ellinden ellinden admin connect
 ```
 
-[Quickstart](docs/quickstart.md) 會建立租戶，並執行 MCP agent：不 checkout 就寫入、讓實驗分支到期、驗證儲存回收，再 clone 保留下來的 commit。只有 API 與 Git 會發布到主機的 loopback port。這個指令會從釘選的原始碼建置。預覽版發布後會列在 [Releases 頁面](https://github.com/hungchenhsu/ellinden/releases)，其中的 Compose 檔改用已發布的 image，並以 digest 指定版本。
+第二個指令會印出 token，以及把 Ellinden 加進 Claude Code 或 Codex 的指令。接著就能請 agent 建立 repo 並 commit；不需要註冊帳號，也不用 checkout，原生 git 可以 clone 結果。其他 client、匯入現有 repo，以及用完會自動清理的分支，請見 [Quickstart](docs/quickstart.md)（英文）。只有 API 與 Git 會發布到主機的 loopback port。這個指令會從釘選的原始碼建置。預覽版發布後會列在 [Releases 頁面](https://github.com/hungchenhsu/ellinden/releases)，其中的 Compose 檔改用已發布的 image，並以 digest 指定版本。
 
 已經在用程式碼託管平台了嗎？請見[如何將 agent 的 commit 交給 Gitea 供人審查](docs/gitea-handoff.md)。
+
+## agent 能做什麼
+
+- **一個指令就能連上。** agent 只會看到自己的 token 能用的工具。
+- **只改檔案的一部分。** 只要送出要替換的內容，不必重送整個檔案。回應會附上修改前後的檔案大小，檔案被截斷時一看就知道。
+- **不 checkout 就能合併。** 衝突會以資料的形式傳回，agent 可以在下一次呼叫解決，也可以先試跑、看結果再合併。
+- **推錯了救得回來。** agent 不能改寫或刪除預設分支。其他分支被 push 改寫或刪除時，舊的 commit 最多保留七天，可以還原。
+- **直接讀歷史。** 不用 clone 就能列出 commit，也能只看某個檔案或目錄。
+- **可以放心重試。** 用同一個 key 重送寫入，不會寫進兩次。
+- **實驗完不留垃圾。** 短命分支到期就會刪除，並回收儲存空間。
+
+所有操作見 [API 說明](docs/api/operations.md)（英文）。
 
 ## 為什麼需要 Ellinden
 
@@ -55,7 +68,7 @@ Ellinden 就是給大量 agent 用的那一層應用程式，架在可以替換�
 
 ## 路線圖
 
-1. **Agent 層。** 階段 1a 是五分鐘內就能試用的最小版本：租戶與 token、API 與 MCP server、不 checkout 的 changeset、短命分支，以及 git 存取，全部架在 Enroute 上。階段 1b 補上正式環境需要的基本功能。
+1. **Agent 層。** 租戶與 token、API 與 MCP server、不 checkout 的 changeset、短命分支，以及 git 存取，全部架在 Enroute 上（階段 1a，已完成）。正式環境需要的基本功能（階段 1b）接近完成，未完成的項目列在[路線圖](ROADMAP.md)（英文）。
 2. **Review 與合併政策（階段 3）。** 區分人與 agent 的身分、approval 綁定到特定 commit，並提供風險分級，以及讓外部 review 工具接入的政策 hook。
 3. **歷史查詢與規模化（階段 2）。** 用衍生資料索引支援 log、檔案歷史、blame 與搜尋，提供事件串流，並接上第二個儲存後端。
 

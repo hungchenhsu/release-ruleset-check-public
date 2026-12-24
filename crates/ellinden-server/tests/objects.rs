@@ -1,3 +1,12 @@
+#[path = "service/edits.rs"]
+mod edits;
+#[path = "objects/history.rs"]
+mod history;
+#[path = "service/merge.rs"]
+mod merge;
+#[path = "common/metadata.rs"]
+mod metadata;
+
 use std::{
     collections::HashMap,
     io::Write,
@@ -11,21 +20,38 @@ use ellinden_backend_conformance::paths::PATH_CORPUS;
 use ellinden_protocol::ObjectId;
 use ellinden_server::objects::{GitObjects, TreeEntry, collisions, validate_path};
 
+#[derive(Default)]
 struct Fixture {
     objects: HashMap<ObjectId, RawObject>,
-    tip: ObjectId,
+    history: Option<merge::History>,
+    attempts: std::sync::Mutex<Vec<CommitRequest>>,
+    ref_reads: std::sync::atomic::AtomicUsize,
+    tip: std::sync::Mutex<Option<ObjectId>>,
+    reads: std::sync::atomic::AtomicUsize,
 }
 
 #[async_trait]
 impl Backend for Fixture {
     fn capabilities(&self) -> Capabilities {
-        unreachable!()
+        Capabilities {
+            object_format: ObjectFormat::Sha1,
+            max_commit_request_bytes: self.history.as_ref().map_or(16, |h| h.limit),
+            non_utf8_paths: self.history.as_ref().is_none_or(|h| h.non_utf8),
+            merge_commits: false,
+            atomic_ref_updates: false,
+            reclaims_unreachable_objects: false,
+            durable_seal: true,
+            durable_ref_creation: true,
+            direct_refs_only: true,
+        }
     }
     async fn read_object(
         &self,
         _: &BackendRepositoryId,
         id: &ObjectId,
     ) -> Result<RawObject, BackendError> {
+        self.reads
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.objects
             .get(id)
             .cloned()
@@ -36,12 +62,40 @@ impl Backend for Fixture {
         _: &BackendRepositoryId,
         _: &[String],
     ) -> Result<RefSnapshot, BackendError> {
+        self.ref_reads
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if let Some(history) = &self.history {
+            return Ok(RefSnapshot {
+                head: "refs/heads/main".into(),
+                refs: vec![
+                    GitRef {
+                        name: "refs/heads/main".into(),
+                        object_id: history
+                            .moved
+                            .lock()
+                            .unwrap()
+                            .clone()
+                            .unwrap_or_else(|| history.target.clone()),
+                    },
+                    GitRef {
+                        name: "refs/heads/topic".into(),
+                        object_id: history.source.clone(),
+                    },
+                ],
+            });
+        }
         Ok(RefSnapshot {
             head: "refs/heads/main".into(),
-            refs: vec![GitRef {
-                name: "refs/heads/main".into(),
-                object_id: self.tip.clone(),
-            }],
+            refs: self
+                .tip
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|id| GitRef {
+                    name: "refs/heads/main".into(),
+                    object_id: id.clone(),
+                })
+                .collect(),
         })
     }
     async fn create_repository(
@@ -49,7 +103,7 @@ impl Backend for Fixture {
         _: &BackendRepositoryId,
         _: &str,
     ) -> Result<(), BackendError> {
-        unreachable!()
+        Ok(())
     }
     async fn delete_repository(&self, _: &BackendRepositoryId) -> Result<(), BackendError> {
         unreachable!()
@@ -67,9 +121,26 @@ impl Backend for Fixture {
     async fn update_refs(
         &self,
         _: &BackendRepositoryId,
-        _: &[RefUpdate],
+        updates: &[RefUpdate],
     ) -> Result<Vec<RefOutcome>, BackendError> {
-        unreachable!()
+        let h = self.history.as_ref().unwrap();
+        assert_eq!(
+            updates,
+            &[RefUpdate {
+                name: "refs/heads/main".into(),
+                expected: RefExpectation::At(h.target.clone()),
+                new: Some(h.source.clone())
+            }]
+        );
+        let mut moved = h.moved.lock().unwrap();
+        if moved.is_none() {
+            *moved = Some(h.source.clone());
+            return Err(BackendError::Unavailable);
+        }
+        Ok(vec![RefOutcome {
+            name: updates[0].name.clone(),
+            rejection: Some(RefRejection::Stale),
+        }])
     }
     async fn is_ancestor(
         &self,
@@ -79,12 +150,30 @@ impl Backend for Fixture {
     ) -> Result<bool, BackendError> {
         unreachable!()
     }
+    async fn merge_bases(
+        &self,
+        _: &BackendRepositoryId,
+        _: &ObjectId,
+        _: &ObjectId,
+    ) -> Result<MergeBases, BackendError> {
+        Ok(self.history.as_ref().unwrap().bases.clone())
+    }
+
     async fn create_commit(
         &self,
         _: &BackendRepositoryId,
-        _: &CommitRequest,
+        request: &CommitRequest,
     ) -> Result<CommitResult, BackendError> {
-        unreachable!()
+        let mut attempts = self.attempts.lock().unwrap();
+        attempts.push(request.clone());
+        if attempts.len() == 1 {
+            return Err(BackendError::Unavailable);
+        }
+        Ok(CommitResult {
+            commit_id: "1".repeat(40).parse().unwrap(),
+            tree_id: "2".repeat(40).parse().unwrap(),
+            parent_commit_id: request.expected_parent.clone(),
+        })
     }
     async fn copy_refs(
         &self,
@@ -137,6 +226,28 @@ fn text(bytes: Vec<u8>) -> String {
     String::from_utf8(bytes).unwrap().trim().to_owned()
 }
 
+fn git_objects(path: &Path) -> HashMap<ObjectId, RawObject> {
+    let ids = text(git(
+        path,
+        &["rev-list", "--objects", "--no-object-names", "--all"],
+        b"",
+    ));
+    let mut objects = HashMap::new();
+    for id in ids.lines() {
+        let kind = text(git(path, &["cat-file", "-t", id], b""));
+        let bytes = git(path, &["cat-file", &kind, id], b"");
+        let kind = match kind.as_str() {
+            "blob" => ObjectKind::Blob,
+            "tree" => ObjectKind::Tree,
+            "commit" => ObjectKind::Commit,
+            "tag" => ObjectKind::Tag,
+            _ => panic!(),
+        };
+        objects.insert(id.parse().unwrap(), RawObject { kind, bytes });
+    }
+    objects
+}
+
 #[tokio::test]
 async fn git_corpus_reads_exact_bytes_and_diff_preserves_mode_only_changes() {
     let dir = tempfile::tempdir().unwrap();
@@ -177,27 +288,11 @@ async fn git_corpus_reads_exact_bytes_and_diff_preserves_mode_only_changes() {
         b"",
     );
     let tag = text(git(path, &["rev-parse", "refs/tags/release"], b""));
-    let ids = text(git(
-        path,
-        &["rev-list", "--objects", "--no-object-names", "--all"],
-        b"",
-    ));
-    let mut objects = HashMap::new();
-    for id in ids.lines() {
-        let kind = text(git(path, &["cat-file", "-t", id], b""));
-        let bytes = git(path, &["cat-file", &kind, id], b"");
-        let kind = match kind.as_str() {
-            "blob" => ObjectKind::Blob,
-            "tree" => ObjectKind::Tree,
-            "commit" => ObjectKind::Commit,
-            "tag" => ObjectKind::Tag,
-            _ => panic!(),
-        };
-        objects.insert(id.parse().unwrap(), RawObject { kind, bytes });
-    }
+    let objects = git_objects(path);
     let mut fixture = Fixture {
         objects,
-        tip: second.parse().unwrap(),
+        tip: Some(second.parse().unwrap()).into(),
+        ..Default::default()
     };
     let repository = "corpus".to_owned().try_into().unwrap();
     let reads = GitObjects {
@@ -205,7 +300,10 @@ async fn git_corpus_reads_exact_bytes_and_diff_preserves_mode_only_changes() {
         repository: &repository,
     };
     for revision in ["HEAD", "main", "refs/heads/main", &second] {
-        assert_eq!(reads.resolve(revision).await.unwrap(), fixture.tip);
+        assert_eq!(
+            reads.resolve(revision).await.unwrap(),
+            fixture.tip.lock().unwrap().clone().unwrap()
+        );
     }
     let first = first.parse().unwrap();
     let second = second.parse().unwrap();
@@ -326,7 +424,8 @@ async fn a_file_listed_at_the_tree_depth_limit_can_be_read() {
     }
     let fixture = Fixture {
         objects,
-        tip: roots[256].clone(),
+        tip: Some(roots[256].clone()).into(),
+        ..Default::default()
     };
     let repository = "deep".to_owned().try_into().unwrap();
     let reads = GitObjects {

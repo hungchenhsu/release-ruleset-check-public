@@ -15,5 +15,7 @@ pub mod lifecycle;
 pub mod internal_copy;
 
 pub mod compaction;
+pub mod connect;
 
+mod backups;
 mod responses;
